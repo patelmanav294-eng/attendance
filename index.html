@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Attendance - Tap In / Tap Out</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+    color: #f1f5f9;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .card {
+    background: rgba(30, 41, 59, 0.8);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(148, 163, 184, 0.15);
+    border-radius: 20px;
+    padding: 32px 24px;
+    width: 100%;
+    max-width: 420px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+  }
+  h1 {
+    font-size: 22px;
+    font-weight: 600;
+    text-align: center;
+    margin-bottom: 4px;
+    color: #f8fafc;
+  }
+  .sub { text-align: center; color: #94a3b8; font-size: 13px; margin-bottom: 24px; }
+
+  .clock {
+    text-align: center;
+    background: rgba(15, 23, 42, 0.6);
+    border-radius: 14px;
+    padding: 18px;
+    margin-bottom: 24px;
+  }
+  .time { font-size: 36px; font-weight: 700; letter-spacing: 1px; color: #38bdf8; }
+  .date { font-size: 14px; color: #cbd5e1; margin-top: 4px; }
+
+  .btn-row { display: flex; gap: 12px; }
+  button {
+    flex: 1;
+    padding: 18px 0;
+    border: none;
+    border-radius: 14px;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+    color: white;
+    transition: transform 0.1s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+  }
+  button:active:not(:disabled) { transform: scale(0.97); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .tap-in  { background: linear-gradient(135deg, #16a34a, #15803d); box-shadow: 0 8px 20px rgba(22,163,74,0.3); }
+  .tap-out { background: linear-gradient(135deg, #dc2626, #b91c1c); box-shadow: 0 8px 20px rgba(220,38,38,0.3); }
+
+  .status {
+    margin-top: 22px;
+    background: rgba(15, 23, 42, 0.5);
+    border-radius: 12px;
+    padding: 14px;
+    font-size: 13px;
+  }
+  .row { display: flex; justify-content: space-between; padding: 6px 0; }
+  .row span:first-child { color: #94a3b8; }
+  .row span:last-child  { color: #f1f5f9; font-weight: 500; }
+
+  .toast {
+    position: fixed;
+    bottom: 30px;
+    left: 50%;
+    transform: translateX(-50%) translateY(100px);
+    background: #0f172a;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    color: #f1f5f9;
+    padding: 12px 20px;
+    border-radius: 10px;
+    font-size: 14px;
+    opacity: 0;
+    transition: all 0.3s ease;
+    z-index: 999;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .toast.success { border-color: #16a34a; }
+  .toast.error   { border-color: #dc2626; }
+
+  .footer { margin-top: 18px; text-align: center; font-size: 11px; color: #64748b; }
+  .loader {
+    display: inline-block;
+    width: 14px; height: 14px;
+    border: 2px solid rgba(255,255,255,0.3);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: spin 0.6s linear infinite;
+    vertical-align: middle;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>Office Attendance</h1>
+    <p class="sub">Tap In jab andar aao, Tap Out jab nikalo</p>
+
+    <div class="clock">
+      <div class="time" id="liveTime">--:--:--</div>
+      <div class="date" id="liveDate">--</div>
+    </div>
+
+    <div class="btn-row">
+      <button class="tap-in"  id="btnIn"  onclick="tap('in')">Tap In</button>
+      <button class="tap-out" id="btnOut" onclick="tap('out')">Tap Out</button>
+    </div>
+
+    <div class="status">
+      <div class="row"><span>Today's Tap In</span>  <span id="todayIn">--</span></div>
+      <div class="row"><span>Today's Tap Out</span> <span id="todayOut">--</span></div>
+      <div class="row"><span>Last Sync</span>       <span id="lastSync">--</span></div>
+    </div>
+
+    <p class="footer">Data syncs to your Google Sheet</p>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+  // ============================================================
+  // CONFIG - apna Apps Script web app URL yahan paste karna
+  // ============================================================
+  const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzJCspA1f2UbWc503KLhmf7KbvCHGrdTOzi0dChIrbtQDijnItD9EW9g5h8yIjiXDZo/exec";
+
+  // ============================================================
+  // Live clock
+  // ============================================================
+  function updateClock() {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, "0");
+    const mm = String(now.getMinutes()).padStart(2, "0");
+    const ss = String(now.getSeconds()).padStart(2, "0");
+    document.getElementById("liveTime").textContent = `${hh}:${mm}:${ss}`;
+
+    const days = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+    const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    document.getElementById("liveDate").textContent =
+      `${days[now.getDay()]}, ${String(now.getDate()).padStart(2,"0")}-${months[now.getMonth()]}-${String(now.getFullYear()).slice(-2)}`;
+  }
+  setInterval(updateClock, 1000);
+  updateClock();
+
+  // ============================================================
+  // LocalStorage - aaj ka in/out yaad rakho
+  // ============================================================
+  function todayKey() {
+    const d = new Date();
+    return `att_${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;
+  }
+  function loadToday() {
+    const data = JSON.parse(localStorage.getItem(todayKey()) || "{}");
+    document.getElementById("todayIn").textContent  = data.in  || "--";
+    document.getElementById("todayOut").textContent = data.out || "--";
+    document.getElementById("btnIn").disabled  = !!data.in;
+    document.getElementById("btnOut").disabled = !!data.out || !data.in;
+  }
+  function saveToday(field, value) {
+    const data = JSON.parse(localStorage.getItem(todayKey()) || "{}");
+    data[field] = value;
+    localStorage.setItem(todayKey(), JSON.stringify(data));
+    loadToday();
+  }
+
+  // ============================================================
+  // Toast notification
+  // ============================================================
+  function toast(msg, type = "success") {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.className = `toast show ${type}`;
+    setTimeout(() => el.className = "toast", 2800);
+  }
+
+  // ============================================================
+  // Main tap function - Apps Script ko POST request
+  // ============================================================
+  async function tap(type) {
+    if (APPS_SCRIPT_URL.includes("PASTE_YOUR")) {
+      toast("Apps Script URL pehle config karo!", "error");
+      return;
+    }
+
+    const btn = document.getElementById(type === "in" ? "btnIn" : "btnOut");
+    const originalText = btn.textContent;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="loader"></span>';
+
+    const now = new Date();
+    const timeStr = `${String(now.getHours()).padStart(2,"0")}:${String(now.getMinutes()).padStart(2,"0")}`;
+    const dateStr = `${String(now.getDate()).padStart(2,"0")}-${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][now.getMonth()]}-${String(now.getFullYear()).slice(-2)}`;
+
+    try {
+      // Apps Script web app expects text/plain to avoid CORS preflight
+      const res = await fetch(APPS_SCRIPT_URL, {
+        method: "POST",
+        body: JSON.stringify({ type: type, time: timeStr, date: dateStr }),
+        headers: { "Content-Type": "text/plain;charset=utf-8" }
+      });
+      const result = await res.json();
+
+      if (result.status === "ok") {
+        saveToday(type, timeStr);
+        document.getElementById("lastSync").textContent = timeStr;
+        toast(`Tap ${type.toUpperCase()} saved at ${timeStr}`, "success");
+      } else {
+        throw new Error(result.message || "Unknown error");
+      }
+    } catch (err) {
+      toast(`Error: ${err.message}`, "error");
+      btn.disabled = false;
+    }
+    btn.innerHTML = originalText;
+    loadToday();
+  }
+
+  // ============================================================
+  // Init
+  // ============================================================
+  loadToday();
+</script>
+</body>
+</html>
