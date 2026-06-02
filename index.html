@@ -157,24 +157,69 @@
   updateClock();
 
   // ============================================================
-  // LocalStorage - aaj ka in/out yaad rakho
+  // Date string banane ka helper (DD-Mon-YY format)
+  // ============================================================
+  function todayDateStr() {
+    const d = new Date();
+    const dd = String(d.getDate()).padStart(2, "0");
+    const mon = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][d.getMonth()];
+    const yy = String(d.getFullYear()).slice(-2);
+    return `${dd}-${mon}-${yy}`;
+  }
+
+  // ============================================================
+  // localStorage - sirf UI cache ke liye (offline fallback)
+  // Real truth = Google Sheet
   // ============================================================
   function todayKey() {
     const d = new Date();
     return `att_${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;
   }
-  function loadToday() {
-    const data = JSON.parse(localStorage.getItem(todayKey()) || "{}");
-    document.getElementById("todayIn").textContent  = data.in  || "--";
-    document.getElementById("todayOut").textContent = data.out || "--";
-    document.getElementById("btnIn").disabled  = !!data.in;
-    document.getElementById("btnOut").disabled = !!data.out || !data.in;
-  }
   function saveToday(field, value) {
     const data = JSON.parse(localStorage.getItem(todayKey()) || "{}");
     data[field] = value;
     localStorage.setItem(todayKey(), JSON.stringify(data));
-    loadToday();
+  }
+
+  // ============================================================
+  // Render UI based on current in/out values
+  // ============================================================
+  function renderStatus(inVal, outVal) {
+    document.getElementById("todayIn").textContent  = inVal  || "--";
+    document.getElementById("todayOut").textContent = outVal || "--";
+    document.getElementById("btnIn").disabled  = !!inVal;            // In done? lock In
+    document.getElementById("btnOut").disabled = !!outVal || !inVal; // Out done? lock Out. Or In not done? lock Out
+  }
+
+  // ============================================================
+  // Sheet se aaj ka status fetch karo (page load pe)
+  // ============================================================
+  async function fetchTodayStatus() {
+    // Pehle localStorage se quick render (instant feel)
+    const cached = JSON.parse(localStorage.getItem(todayKey()) || "{}");
+    renderStatus(cached.in || "", cached.out || "");
+
+    // Phir sheet se actual fetch karo (truth)
+    if (APPS_SCRIPT_URL.includes("PASTE_YOUR")) return;
+    try {
+      const url = `${APPS_SCRIPT_URL}?date=${encodeURIComponent(todayDateStr())}`;
+      const res = await fetch(url);
+      const data = await res.json();
+      if (data.status === "ok") {
+        // Sheet ka data localStorage me sync karo
+        const sheetIn  = data.in  === "OFF" ? "" : (data.in  || "");
+        const sheetOut = data.out === "OFF" ? "" : (data.out || "");
+        if (sheetIn)  saveToday("in",  sheetIn);
+        if (sheetOut) saveToday("out", sheetOut);
+        renderStatus(sheetIn, sheetOut);
+        if (sheetIn || sheetOut) {
+          document.getElementById("lastSync").textContent = "Synced";
+        }
+      }
+    } catch (err) {
+      // Offline / network error - cached state hi rahega
+      console.warn("Sheet sync failed, using cache:", err);
+    }
   }
 
   // ============================================================
@@ -218,21 +263,23 @@
         saveToday(type, timeStr);
         document.getElementById("lastSync").textContent = timeStr;
         toast(`Tap ${type.toUpperCase()} saved at ${timeStr}`, "success");
+        // Refresh status from sheet (so other device bhi sync ho jaye)
+        await fetchTodayStatus();
       } else {
         throw new Error(result.message || "Unknown error");
       }
     } catch (err) {
       toast(`Error: ${err.message}`, "error");
-      btn.disabled = false;
     }
     btn.innerHTML = originalText;
-    loadToday();
+    // Final state refresh
+    await fetchTodayStatus();
   }
 
   // ============================================================
-  // Init
+  // Init - page load pe sheet se status fetch karo
   // ============================================================
-  loadToday();
+  fetchTodayStatus();
 </script>
 </body>
 </html>
